@@ -1583,9 +1583,7 @@
 
     <!-- JAVASCRIPT LOGIC -->
     <script>
-        const initialMembers = [
-            { id: '1796329737898', name: 'مينا طلعت عطية', phone: '01220301436', dob: '2006-09-07', faculty: 'حاسبات ومعلومات', area: 'شارع الفرن', password: '123456789', photo: '', bonusPoints: 10 },
-        ];
+        const initialMembers = [];
 
         const initialMultiQuizzes = [
             {
@@ -2744,6 +2742,7 @@
         function writePollEvents(events) {
             try {
                 localStorage.setItem(pollEventsStorageKey, JSON.stringify(events));
+                syncAllSharedState();
                 return true;
             } catch (error) {
                 console.error('تعذر حفظ استطلاعات الفعاليات:', error);
@@ -2775,6 +2774,7 @@
         function writeAnnouncements(announcements) {
             try {
                 localStorage.setItem(announcementsStorageKey, JSON.stringify(announcements));
+                syncAllSharedState();
                 return true;
             } catch (error) {
                 console.error('تعذر حفظ الإعلانات:', error);
@@ -3320,12 +3320,18 @@
         localStorage.setItem('grad_att_v26', JSON.stringify(attendanceRecord));
         localStorage.setItem('grad_quizzes_v26', JSON.stringify(multiQuizzes));
         localStorage.setItem('grad_bonus_history_v26', JSON.stringify(bonusHistory));
+        syncAllSharedState();
+    }
+
+    function syncAllSharedState() {
         if (typeof window.syncSharedState === 'function') {
             window.syncSharedState({
                 members,
                 attendanceRecord,
                 multiQuizzes,
-                bonusHistory
+                bonusHistory,
+                pollEvents: JSON.parse(localStorage.getItem(pollEventsStorageKey) || '[]'),
+                announcements: JSON.parse(localStorage.getItem(announcementsStorageKey) || '[]')
             });
         }
     }
@@ -3353,11 +3359,21 @@
             localStorage.setItem('grad_bonus_history_v26', JSON.stringify(bonusHistory));
             changed = true;
         }
+        if (Array.isArray(state.pollEvents)) {
+            localStorage.setItem(pollEventsStorageKey, JSON.stringify(state.pollEvents));
+            changed = true;
+        }
+        if (Array.isArray(state.announcements)) {
+            localStorage.setItem(announcementsStorageKey, JSON.stringify(state.announcements));
+            changed = true;
+        }
         if (changed) {
             populateViewerDropdown();
             renderAttendanceTable();
             renderLeaderboard();
             renderMultiQuizzes();
+            renderAnnouncements();
+            renderPollEvents();
             checkConsecutiveAbsences();
         }
     }
@@ -5905,6 +5921,7 @@ window.handleSaveMember = async function (event) {
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCoB3aipNILWKvn0oV6v-mxs1zWKoncfEU",
@@ -5918,6 +5935,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
+const auth = getAuth(app);
 const sharedDoc = doc(db, "meeting_app", "shared_state");
 let syncPaused = false;
 let initialStateApplied = false;
@@ -5934,7 +5952,9 @@ function readLocalState() {
     members: read("grad_members_v26", []),
     attendanceRecord: read("grad_att_v26", {}),
     multiQuizzes: read("grad_quizzes_v26", []),
-    bonusHistory: read("grad_bonus_history_v26", {})
+    bonusHistory: read("grad_bonus_history_v26", {}),
+    pollEvents: read("grad_poll_events_v1", []),
+    announcements: read("grad_announcements_v1", [])
   };
 }
 
@@ -5981,6 +6001,15 @@ window.syncSharedState = async function(state) {
   }
 };
 
-startSharedSync();
+onAuthStateChanged(auth, (user) => {
+  if (user) {
+    startSharedSync();
+  } else {
+    signInAnonymously(auth).catch((error) => {
+      console.error("تعذر تفعيل حساب Firebase للمزامنة:", error);
+      window.sharedSyncAvailable = false;
+    });
+  }
+});
 </script>
 </body></html>

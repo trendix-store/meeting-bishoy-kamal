@@ -3320,7 +3320,48 @@
         localStorage.setItem('grad_att_v26', JSON.stringify(attendanceRecord));
         localStorage.setItem('grad_quizzes_v26', JSON.stringify(multiQuizzes));
         localStorage.setItem('grad_bonus_history_v26', JSON.stringify(bonusHistory));
+        if (typeof window.syncSharedState === 'function') {
+            window.syncSharedState({
+                members,
+                attendanceRecord,
+                multiQuizzes,
+                bonusHistory
+            });
+        }
     }
+
+    function applySharedState(state) {
+        if (!state || typeof state !== 'object') return;
+        let changed = false;
+        if (Array.isArray(state.members)) {
+            members = state.members;
+            localStorage.setItem('grad_members_v26', JSON.stringify(members));
+            changed = true;
+        }
+        if (state.attendanceRecord && typeof state.attendanceRecord === 'object') {
+            attendanceRecord = state.attendanceRecord;
+            localStorage.setItem('grad_att_v26', JSON.stringify(attendanceRecord));
+            changed = true;
+        }
+        if (Array.isArray(state.multiQuizzes)) {
+            multiQuizzes = state.multiQuizzes;
+            localStorage.setItem('grad_quizzes_v26', JSON.stringify(multiQuizzes));
+            changed = true;
+        }
+        if (state.bonusHistory && typeof state.bonusHistory === 'object') {
+            bonusHistory = state.bonusHistory;
+            localStorage.setItem('grad_bonus_history_v26', JSON.stringify(bonusHistory));
+            changed = true;
+        }
+        if (changed) {
+            populateViewerDropdown();
+            renderAttendanceTable();
+            renderLeaderboard();
+            renderMultiQuizzes();
+            checkConsecutiveAbsences();
+        }
+    }
+    window.applySharedState = applySharedState;
 
     function initializeAttendanceSession(date) {
         if (!hasAdminAccess()) return;
@@ -5860,5 +5901,86 @@ window.handleSaveMember = async function (event) {
     closeModal();
     location.reload();
 };
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCoB3aipNILWKvn0oV6v-mxs1zWKoncfEU",
+  authDomain: "abouna-beshoy-kamal.firebaseapp.com",
+  projectId: "abouna-beshoy-kamal",
+  storageBucket: "abouna-beshoy-kamal.firebasestorage.app",
+  messagingSenderId: "433841581594",
+  appId: "1:433841581594:web:9ea6a2e536437844d62ba3",
+  measurementId: "G-WJSXT3DZ6V"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const sharedDoc = doc(db, "meeting_app", "shared_state");
+let syncPaused = false;
+let initialStateApplied = false;
+
+function readLocalState() {
+  function read(key, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback));
+    } catch (_) {
+      return fallback;
+    }
+  }
+  return {
+    members: read("grad_members_v26", []),
+    attendanceRecord: read("grad_att_v26", {}),
+    multiQuizzes: read("grad_quizzes_v26", []),
+    bonusHistory: read("grad_bonus_history_v26", {})
+  };
+}
+
+async function startSharedSync() {
+  try {
+    const snapshot = await getDoc(sharedDoc);
+    if (!snapshot.exists()) {
+      await setDoc(sharedDoc, {
+        ...readLocalState(),
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    onSnapshot(sharedDoc, (remoteSnapshot) => {
+      if (!remoteSnapshot.exists()) return;
+      const state = remoteSnapshot.data();
+      syncPaused = true;
+      if (typeof window.applySharedState === "function") {
+        window.applySharedState(state);
+      }
+      syncPaused = false;
+      initialStateApplied = true;
+    }, (error) => {
+      console.error("تعذر مزامنة بيانات الاجتماع:", error);
+      window.sharedSyncAvailable = false;
+    });
+  } catch (error) {
+    console.error("تعذر الاتصال بقاعدة بيانات الاجتماع:", error);
+    window.sharedSyncAvailable = false;
+  }
+}
+
+window.syncSharedState = async function(state) {
+  if (syncPaused) return;
+  try {
+    window.sharedSyncAvailable = true;
+    await setDoc(sharedDoc, {
+      ...state,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    console.error("تعذر حفظ التعديل للجميع:", error);
+    window.sharedSyncAvailable = false;
+  }
+};
+
+startSharedSync();
 </script>
 </body></html>

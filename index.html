@@ -693,6 +693,7 @@
                 </button>
                 <button id="tabBtnBroadcast" onclick="switchTab(&#39;broadcast&#39;)" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-navy-900 text-gray-400 hover:text-white border border-gray-800 transition flex items-center gap-2" style="display: flex;">
                     <span>التنبيهات والإعلانات 📢</span>
+                    <span id="broadcastUnreadBadge" class="hidden min-w-5 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-black text-white" aria-label="إعلانات جديدة">0</span>
                 </button>
                 <button id="tabBtnQuiz" onclick="switchTab(&#39;quiz&#39;)" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-navy-900 text-gray-400 hover:text-white border border-gray-800 transition flex items-center gap-2">
                     <span>تحديات ومسابقات</span>
@@ -1589,7 +1590,7 @@
 
     <div id="pwaActions" class="fixed bottom-4 left-4 z-[80] flex flex-col gap-2 no-print" dir="rtl">
         <button id="installPwaButton" type="button" onclick="installPwaApp()" class="hidden rounded-2xl bg-gold-500 px-4 py-3 text-sm font-black text-navy-950 shadow-2xl">إضافة الموقع للشاشة الرئيسية</button>
-        <button id="enableNotificationsButton" type="button" onclick="enableMeetingNotifications()" class="rounded-2xl border border-sky-400/50 bg-navy-900/95 px-4 py-3 text-sm font-black text-sky-300 shadow-2xl">تفعيل إشعارات الإعلانات</button>
+        <button id="enableNotificationsButton" type="button" onclick="enableMeetingNotifications()" class="rounded-2xl border border-sky-400/50 bg-navy-900/95 px-4 py-3 text-sm font-black text-sky-300 shadow-2xl">تفعيل تنبيهات الموقع</button>
     </div>
 
     <!-- JAVASCRIPT LOGIC -->
@@ -1625,6 +1626,10 @@
                 );
                 if (localStorage.getItem("meeting_notifications_enabled") === "true") {
                     document.getElementById("enableNotificationsButton")?.classList.add("hidden");
+                }
+                if (window.matchMedia("(display-mode: standalone)").matches ||
+                    window.navigator.standalone === true) {
+                    document.getElementById("installPwaButton")?.classList.add("hidden");
                 }
             });
         }
@@ -1663,7 +1668,51 @@
             }
             localStorage.setItem("meeting_notifications_enabled", "true");
             document.getElementById("enableNotificationsButton")?.classList.add("hidden");
-            showMeetingNotification("تم تفعيل الإشعارات", "ستظهر لك الإعلانات والاستطلاعات الجديدة.");
+            showMeetingNotification("تم تفعيل إشعارات هذا الجهاز", "ستظهر تنبيهات النظام عند وصول تحديث أثناء فتح الموقع.");
+        }
+
+        function updateBroadcastUnreadBadge() {
+            const badge = document.getElementById("broadcastUnreadBadge");
+            const count = Number.parseInt(localStorage.getItem("meeting_unread_broadcasts") || "0", 10) || 0;
+            if (!badge) return;
+            badge.textContent = count > 99 ? "99+" : String(count);
+            badge.classList.toggle("hidden", count === 0);
+        }
+
+        function showInAppBroadcastNotice(title, body, count) {
+            let toast = document.getElementById("broadcastLiveNotice");
+            if (!toast) {
+                toast = document.createElement("div");
+                toast.id = "broadcastLiveNotice";
+                toast.className = "fixed left-4 right-4 top-20 z-[90] mx-auto max-w-md rounded-2xl border border-sky-300/50 bg-navy-900 p-4 text-white shadow-2xl";
+                toast.setAttribute("role", "status");
+                toast.setAttribute("aria-live", "polite");
+                const heading = document.createElement("p");
+                heading.id = "broadcastLiveNoticeTitle";
+                heading.className = "font-black text-sky-300";
+                const message = document.createElement("p");
+                message.id = "broadcastLiveNoticeBody";
+                message.className = "mt-1 text-sm text-gray-200";
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "mt-3 rounded-xl bg-sky-500 px-4 py-2 text-sm font-bold text-white";
+                button.textContent = "عرض الإعلانات والاستطلاعات";
+                button.addEventListener("click", () => switchTab("broadcast"));
+                toast.append(heading, message, button);
+                document.body.appendChild(toast);
+            }
+            document.getElementById("broadcastLiveNoticeTitle").textContent =
+                count > 1 ? `وصل ${count} تحديثات جديدة` : title;
+            document.getElementById("broadcastLiveNoticeBody").textContent = body;
+            toast.classList.remove("hidden");
+            window.clearTimeout(window.broadcastNoticeTimeout);
+            window.broadcastNoticeTimeout = window.setTimeout(() => toast.classList.add("hidden"), 10000);
+        }
+
+        function clearBroadcastUnread() {
+            localStorage.setItem("meeting_unread_broadcasts", "0");
+            updateBroadcastUnreadBadge();
+            document.getElementById("broadcastLiveNotice")?.classList.add("hidden");
         }
 
         async function showMeetingNotification(title, body) {
@@ -1676,7 +1725,10 @@
                     icon: "./bishoy-logo.png",
                     badge: "./bishoy-logo.png",
                     data: { url: "./" },
-                    tag: `meeting-${title}-${body}`.slice(0, 100)
+                    tag: `meeting-${title}-${body}`.slice(0, 100),
+                    renotify: true,
+                    silent: false,
+                    vibrate: [180, 100, 180]
                 });
             } catch (_) {
                 new Notification(title, { body, icon: "./bishoy-logo.png" });
@@ -1690,17 +1742,41 @@
             const initialized = localStorage.getItem(key) === "true";
             const announcements = Array.isArray(state.announcements) ? state.announcements : [];
             const pollEvents = Array.isArray(state.pollEvents) ? state.pollEvents : [];
+            updateBroadcastUnreadBadge();
 
             if (initialized) {
-                const oldAnnouncementIds = new Set((previous.announcements || []).map((item) => String(item.id)));
-                const latestAnnouncement = announcements.find((item) => !oldAnnouncementIds.has(String(item.id)));
-                if (latestAnnouncement) {
-                    showMeetingNotification(`إعلان جديد: ${latestAnnouncement.title}`, latestAnnouncement.message);
-                }
-                const oldPollIds = new Set((previous.pollEvents || []).map((item) => String(item.id)));
-                const latestPoll = pollEvents.find((item) => !oldPollIds.has(String(item.id)));
-                if (latestPoll) {
-                    showMeetingNotification(`استطلاع جديد: ${latestPoll.title}`, latestPoll.details || "افتح الموقع للتصويت.");
+                const changedContent = (items, oldItems, fields) => {
+                    const oldById = new Map((oldItems || []).map((item) => [String(item.id), item]));
+                    return items.filter((item) => {
+                        const oldItem = oldById.get(String(item.id));
+                        return !oldItem || fields.some((field) =>
+                            JSON.stringify(item[field]) !== JSON.stringify(oldItem[field])
+                        );
+                    });
+                };
+                const changedAnnouncements = changedContent(
+                    announcements, previous.announcements, ["title", "message"]
+                );
+                const changedPolls = changedContent(
+                    pollEvents, previous.pollEvents,
+                    ["title", "type", "date", "location", "details", "options"]
+                );
+                const updates = [
+                    ...changedAnnouncements.map((item) => ({
+                        title: `إعلان جديد: ${item.title}`,
+                        body: item.message || "افتح الموقع لمعرفة التفاصيل."
+                    })),
+                    ...changedPolls.map((item) => ({
+                        title: `استطلاع جديد: ${item.title}`,
+                        body: item.details || "افتح الموقع للتصويت."
+                    }))
+                ];
+                if (updates.length) {
+                    const unread = (Number.parseInt(localStorage.getItem("meeting_unread_broadcasts") || "0", 10) || 0) + updates.length;
+                    localStorage.setItem("meeting_unread_broadcasts", String(unread));
+                    updateBroadcastUnreadBadge();
+                    showInAppBroadcastNotice(updates[0].title, updates[0].body, updates.length);
+                    showMeetingNotification(updates[0].title, updates[0].body);
                 }
             }
 
@@ -2407,6 +2483,7 @@
             } else if (tab === 'broadcast') {
                 document.getElementById('viewBroadcast').classList.remove('hidden');
                 document.getElementById('tabBtnBroadcast').className = "px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gold-500 text-navy-950 transition flex items-center gap-2 shadow-lg";
+                clearBroadcastUnread();
                 renderAnnouncements();
                 renderPollEvents();
             } else if (tab === 'quiz') {
